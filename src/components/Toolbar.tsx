@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AgentBridgeStatus } from '../lib/agentBridge'
-import { buildAgentPrompt, copyText, type AgentPromptMode } from '../lib/agentPrompt'
+import { buildAgentPrompt, type AgentPromptMode } from '../lib/agentPrompt'
+import { copyText } from '../lib/copyText'
 import { FRAME_PRESETS } from '../lib/constants'
 import type { Artboard } from '../lib/types'
 import ActionMenu from './ActionMenu'
@@ -24,10 +25,13 @@ type ToolbarProps = {
   onExportSelected: () => void
   onExportAll: () => void
   onFit: () => void
+  onNewDocument: () => void
   onSave: () => void
   onOpen: (file: File) => void
   onUndo: () => void
   canUndo: boolean
+  onRedo: () => void
+  canRedo: boolean
   agentStatus: AgentBridgeStatus
   onToggleAgent: () => void
 }
@@ -49,10 +53,13 @@ export default function Toolbar({
   onExportSelected,
   onExportAll,
   onFit,
+  onNewDocument,
   onSave,
   onOpen,
   onUndo,
   canUndo,
+  onRedo,
+  canRedo,
   agentStatus,
   onToggleAgent,
 }: ToolbarProps) {
@@ -218,18 +225,32 @@ export default function Toolbar({
             <Icon name="magnet" />
           </button>
         </Tooltip>
-        <Tooltip label="Undo ⌘Z" side="bottom">
-          <button
-            type="button"
-            className="tb-btn tb-btn--solo"
-            onClick={onUndo}
-            disabled={!canUndo}
-            aria-label="Undo"
-            aria-keyshortcuts="Meta+Z Control+Z"
-          >
-            <Icon name="undo" />
-          </button>
-        </Tooltip>
+        <div className="tb-seg">
+          <Tooltip label="Undo ⌘Z" side="bottom">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={onUndo}
+              disabled={!canUndo}
+              aria-label="Undo"
+              aria-keyshortcuts="Meta+Z Control+Z"
+            >
+              <Icon name="undo" />
+            </button>
+          </Tooltip>
+          <Tooltip label="Redo ⇧⌘Z" side="bottom">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={onRedo}
+              disabled={!canRedo}
+              aria-label="Redo"
+              aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
+            >
+              <Icon name="redo" />
+            </button>
+          </Tooltip>
+        </div>
       </div>
 
       <div className="toolbar-actions">
@@ -305,6 +326,11 @@ export default function Toolbar({
         <span className="toolbar-divider" aria-hidden />
 
         <div className="tb-seg">
+          <Tooltip label="New document" side="bottom">
+            <button type="button" className="tb-btn" onClick={onNewDocument} aria-label="New document">
+              <Icon name="new-doc" />
+            </button>
+          </Tooltip>
           <Tooltip label="Open .wireframe" side="bottom">
             <button
               type="button"
@@ -315,8 +341,14 @@ export default function Toolbar({
               <Icon name="open" />
             </button>
           </Tooltip>
-          <Tooltip label="Save .wireframe" side="bottom">
-            <button type="button" className="tb-btn" onClick={onSave} aria-label="Save file">
+          <Tooltip label="Save .wireframe ⌘S" side="bottom">
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={onSave}
+              aria-label="Save file"
+              aria-keyshortcuts="Meta+S Control+S"
+            >
               <Icon name="save" />
             </button>
           </Tooltip>
@@ -368,6 +400,8 @@ type IconName =
   | 'plus'
   | 'magnet'
   | 'undo'
+  | 'redo'
+  | 'new-doc'
   | 'sparkle'
   | 'check'
   | 'open'
@@ -383,6 +417,8 @@ const ICON_PATHS: Record<IconName, string> = {
   plus: 'M10 5v10M5 10h10',
   magnet: 'M5 3.5v6.5a5 5 0 0 0 10 0V3.5M5 7h3M12 7h3M8 3.5V10a2 2 0 0 0 4 0V3.5',
   undo: 'M7.5 5 3 9.5 7.5 14M3.5 9.5h7.25a5.25 5.25 0 0 1 5.25 5.25',
+  redo: 'M12.5 5 17 9.5 12.5 14M16.5 9.5H9.25A5.25 5.25 0 0 0 4 14.75',
+  'new-doc': 'M10.5 16.5H4.5v-13h6.5l3.5 3.5v4M11 3.5V7h3.5M15 13v5M12.5 15.5h5',
   sparkle: 'M10 3c.6 3.4 1.6 4.4 5 5-3.4.6-4.4 1.6-5 5-.6-3.4-1.6-4.4-5-5 3.4-.6 4.4-1.6 5-5zM15.5 13.5c.25 1.25.75 1.75 2 2-1.25.25-1.75.75-2 2-.25-1.25-.75-1.75-2-2 1.25-.25 1.75-.75 2-2z',
   check: 'M4.5 10.5 8 14l7.5-8',
   open: 'M3 5.5h5l1.5 1.5H17v8.5H3zM3 9h14',

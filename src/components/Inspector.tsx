@@ -1,5 +1,20 @@
+import type { ReactNode } from 'react'
 import { canGroup, sharedGroupId } from '../lib/elements'
+import {
+  DEFAULT_FONT_FAMILY,
+  ensureFontLoaded,
+  FONT_CATALOG,
+  FONT_CATEGORIES,
+  fontEntry,
+  fontStack,
+  nearestWeight,
+} from '../lib/fonts'
 import { DEFAULT_SHADOW } from '../lib/shadow'
+import {
+  DEFAULT_FONT_WEIGHT,
+  DEFAULT_LINE_HEIGHT,
+  measureTextBlock,
+} from '../lib/textMeasure'
 import type {
   DesignVariable,
   ElementShadow,
@@ -98,7 +113,8 @@ function sharedValue<T>(items: WireElement[], get: (el: WireElement) => T): T | 
 
 type SectionProps = {
   selected: WireElement[]
-  set: (patch: Partial<WireElement>) => void
+  /** Patch the whole selection, or only `ids` when given. */
+  set: (patch: Partial<WireElement>, ids?: string[]) => void
 }
 
 function NameSection({ selected, set }: SectionProps) {
@@ -200,6 +216,165 @@ function ShadowsSection({ selected, set }: SectionProps) {
         </div>
       ))}
     </div>
+  )
+}
+
+const WEIGHT_NAMES: Record<number, string> = {
+  100: 'Thin',
+  200: 'Extra Light',
+  300: 'Light',
+  400: 'Regular',
+  500: 'Medium',
+  600: 'Semibold',
+  700: 'Bold',
+  800: 'Extra Bold',
+  900: 'Black',
+}
+
+const ALL_WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900]
+
+function TypographyFields({ selected, set }: SectionProps) {
+  const family = sharedValue(selected, (el) => el.fontFamily || DEFAULT_FONT_FAMILY)
+  const weight = sharedValue(selected, (el) => el.fontWeight || DEFAULT_FONT_WEIGHT)
+  const italic = sharedValue(selected, (el) => Boolean(el.italic))
+  const underline = sharedValue(selected, (el) => Boolean(el.underline))
+  const lineHeight = sharedValue(selected, (el) => el.lineHeight || DEFAULT_LINE_HEIGHT)
+  const letterSpacing = sharedValue(selected, (el) => el.letterSpacing || 0)
+
+  const entry = family ? fontEntry(family) : undefined
+  // Unknown (agent-set) Google families may ship any weight; offer the full range.
+  const weights = entry ? [...entry.weights] : [...ALL_WEIGHTS]
+  if (weight != null && !weights.includes(weight)) weights.push(weight)
+  weights.sort((a, b) => a - b)
+
+  const chooseFamily = (next: string) => {
+    const patch: Partial<WireElement> = { fontFamily: next }
+    if (weight != null) {
+      const snapped = nearestWeight(next, weight)
+      if (snapped !== weight) patch.fontWeight = snapped
+    }
+    set(patch)
+    void ensureFontLoaded(next, patch.fontWeight ?? weight ?? DEFAULT_FONT_WEIGHT)
+  }
+
+  return (
+    <>
+      <label className="field-label">Font</label>
+      <select
+        className="font-select"
+        aria-label="Font family"
+        value={family ?? ''}
+        style={{ fontFamily: family ? fontStack(family) : undefined }}
+        onChange={(e) => chooseFamily(e.target.value)}
+      >
+        {family == null && (
+          <option value="" disabled>
+            Mixed
+          </option>
+        )}
+        {family != null && !entry && <option value={family}>{family} (custom)</option>}
+        {FONT_CATEGORIES.map((cat) => (
+          <optgroup key={cat.id} label={cat.label}>
+            {FONT_CATALOG.filter((f) => f.category === cat.id).map((f) => (
+              <option key={f.family} value={f.family} style={{ fontFamily: fontStack(f.family) }}>
+                {f.family}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <div className="font-style-row">
+        <select
+          aria-label="Font weight"
+          value={weight ?? ''}
+          onChange={(e) => set({ fontWeight: Number(e.target.value) })}
+        >
+          {weight == null && (
+            <option value="" disabled>
+              Mixed
+            </option>
+          )}
+          {weights.map((w) => (
+            <option key={w} value={w}>
+              {w} {WEIGHT_NAMES[w] ?? ''}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          title="Italic"
+          aria-label="Italic"
+          aria-pressed={italic === true}
+          className={`btn-ghost btn-icon font-toggle font-toggle--italic${italic ? ' is-active' : ''}`}
+          onClick={() => set({ italic: italic === true ? undefined : true })}
+        >
+          I
+        </button>
+        <button
+          type="button"
+          title="Underline"
+          aria-label="Underline"
+          aria-pressed={underline === true}
+          className={`btn-ghost btn-icon font-toggle font-toggle--underline${underline ? ' is-active' : ''}`}
+          onClick={() => set({ underline: underline === true ? undefined : true })}
+        >
+          U
+        </button>
+      </div>
+      <div className="field-row">
+        <label>
+          Line height
+          <NumberInput
+            min={0.5}
+            max={5}
+            step={0.05}
+            value={lineHeight}
+            placeholder="Mixed"
+            onChange={(n) => set({ lineHeight: Math.min(5, Math.max(0.5, n)) })}
+            aria-label="Line height"
+          />
+        </label>
+        <label>
+          Letter spacing
+          <NumberInput
+            min={-50}
+            max={200}
+            step={0.5}
+            value={letterSpacing}
+            placeholder="Mixed"
+            onChange={(n) => set({ letterSpacing: Math.min(200, Math.max(-50, n)) || undefined })}
+            aria-label="Letter spacing in px"
+          />
+        </label>
+      </div>
+    </>
+  )
+}
+
+/** Resize each text box to its unwrapped content (lines only break on newlines). */
+function FitTextButton({ selected, set }: SectionProps) {
+  const fit = async () => {
+    await Promise.all(
+      selected.map((el) => ensureFontLoaded(el.fontFamily, el.fontWeight, el.italic)),
+    )
+    // One update per distinct size, since `set` writes the same patch to every id.
+    const bySize = new Map<string, { w: number; h: number; ids: string[] }>()
+    for (const el of selected) {
+      const { width, height } = measureTextBlock(el.text || 'Text', el)
+      const w = Math.max(1, width)
+      const h = Math.max(1, height)
+      if (w === el.w && h === el.h) continue
+      const key = `${w}x${h}`
+      const group = bySize.get(key) ?? { w, h, ids: [] }
+      group.ids.push(el.id)
+      bySize.set(key, group)
+    }
+    for (const { w, h, ids } of bySize.values()) set({ w, h }, ids)
+  }
+  return (
+    <button type="button" className="btn-ghost font-fit-btn" onClick={() => void fit()}>
+      Fit box to text
+    </button>
   )
 }
 
@@ -322,6 +497,7 @@ function PropertySections({
             }
             onAddVariable={onAddVariable}
           />
+          <TypographyFields selected={selected} set={set} />
           <label className="field-label">Horizontal</label>
           <div className="btn-row btn-row--icons">
             {(
@@ -364,6 +540,7 @@ function PropertySections({
               </button>
             ))}
           </div>
+          <FitTextButton selected={selected} set={set} />
         </div>
       )}
 
@@ -485,6 +662,8 @@ type InspectorProps = {
   onRotateSelection?: (degrees: number) => void
   editingGroupId: string | null
   onEditGroup: (groupId: string | null) => void
+  /** Align/distribute row shown at the top whenever something is selected. */
+  arrangeBar?: ReactNode
 }
 
 export default function Inspector({
@@ -507,6 +686,7 @@ export default function Inspector({
   onRotateSelection,
   editingGroupId,
   onEditGroup,
+  arrangeBar,
 }: InspectorProps) {
   const selectedSet = new Set(selectedIds)
   const selected = elements.filter((e) => selectedSet.has(e.id))
@@ -515,7 +695,7 @@ export default function Inspector({
     ? elements.find((e) => e.groupId === groupId)
     : null
   const allowGroup = canGroupSelection ?? canGroup(elements, selectedIds)
-  const set = (patch: Partial<WireElement>) => onUpdate(selectedIds, patch)
+  const set = (patch: Partial<WireElement>, ids = selectedIds) => onUpdate(ids, patch)
 
   if (selected.length === 0) {
     return (
@@ -535,6 +715,7 @@ export default function Inspector({
             ? `${groupMeta?.groupName || 'Group'} · ${selected.length} atoms`
             : `${selected.length} selected`}
         </p>
+        {arrangeBar}
         {!groupId && <NameSection selected={selected} set={set} />}
         {groupId ? (
           <div className="inspector-section">
@@ -628,6 +809,7 @@ export default function Inspector({
         {el.type}
         {el.groupName ? ` · ${el.groupName}` : ''}
       </p>
+      {arrangeBar}
 
       <NameSection selected={selected} set={set} />
 

@@ -1,0 +1,22 @@
+/* Eight buttons have to fit the 260px inspector, so they share the row instead of a fixed 2rem. */
+.arrange-bar-row {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.2rem;
+  margin-top: 0;
+}
+
+.arrange-bar-row .btn-icon {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: 1.85rem;
+}
+
+.arrange-bar-divider {
+  flex: none;
+  width: 1px;
+  height: 1.1rem;
+  margin: 0 0.15rem;
+  background: rgba(255, 255, 255, 0.1);
+}

@@ -1,3 +1,4 @@
+import { sanitizeTypography } from './fonts'
 import { getBounds, uid } from './geometry'
 import { sanitizePathVertices } from './pathGeometry'
 import { sanitizeShadows } from './shadow'
@@ -42,6 +43,12 @@ export function selectionToParts(selected: WireElement[]): LayoutPart[] | null {
       fontSize: el.fontSize,
       textAlign: el.textAlign,
       verticalAlign: el.verticalAlign,
+      fontFamily: el.fontFamily,
+      fontWeight: el.fontWeight,
+      italic: el.italic,
+      underline: el.underline,
+      lineHeight: el.lineHeight,
+      letterSpacing: el.letterSpacing,
       pathClosed: el.pathClosed,
       pathVertices: el.pathVertices,
     }),
@@ -80,6 +87,7 @@ function sanitizePart(part: LayoutPart): LayoutPart {
     verticalAlign: (part.verticalAlign || 'top') as VerticalAlign,
     pathClosed: Boolean(part.pathClosed),
     pathVertices: sanitizePathVertices(part.pathVertices),
+    ...sanitizeTypography(part),
   }
 }
 

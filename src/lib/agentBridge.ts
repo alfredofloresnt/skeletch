@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { AgentCommandError, runAgentCommand, type AgentOutcome, type AgentState } from './agentCommands'
+import { AGENT_PROTOCOL } from './constants'
 
 /**
  * Live link to the Skeletch MCP server (mcp/server.ts). The server listens on localhost;
@@ -36,16 +37,18 @@ function initialEnabled(): boolean {
 export function useAgentBridge({
   getState,
   apply,
-  undo,
+  history,
 }: {
   getState: () => AgentState
+  /** Apply the outcome's state and reveal. */
   apply: (outcome: AgentOutcome) => void
-  undo: () => void
+  /** Step the editor's history; false when there was nothing to step to. */
+  history: (direction: 'undo' | 'redo') => boolean
 }) {
   const [enabled, setEnabledState] = useState(initialEnabled)
   const [status, setStatus] = useState<AgentBridgeStatus>('off')
-  const handlers = useRef({ getState, apply, undo })
-  handlers.current = { getState, apply, undo }
+  const handlers = useRef({ getState, apply, history })
+  handlers.current = { getState, apply, history }
 
   const setEnabled = (on: boolean) => {
     setEnabledState(on)
@@ -71,10 +74,20 @@ export function useAgentBridge({
     const handle = async (req: BridgeRequest) => {
       try {
         const outcome = await runAgentCommand(handlers.current.getState(), req.method, req.params)
+        let result = outcome.result
         // Render synchronously so the next command reads the updated state.
-        if (outcome.undo) flushSync(() => handlers.current.undo())
-        else if (outcome.next) flushSync(() => handlers.current.apply(outcome))
-        socket?.send(JSON.stringify({ id: req.id, result: outcome.result }))
+        const direction = outcome.history
+        if (direction) {
+          let stepped = false
+          flushSync(() => {
+            stepped = handlers.current.history(direction)
+          })
+          result = direction === 'undo' ? { undone: stepped } : { redone: stepped }
+          if (!stepped) Object.assign(result as object, { note: `Nothing to ${direction}` })
+        } else if (outcome.next || outcome.reveal) {
+          flushSync(() => handlers.current.apply(outcome))
+        }
+        socket?.send(JSON.stringify({ id: req.id, result }))
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         if (!(err instanceof AgentCommandError)) console.error('[agent bridge]', err)
@@ -89,7 +102,12 @@ export function useAgentBridge({
         retryMs = 1000
         setStatus('connected')
         socket?.send(
-          JSON.stringify({ type: 'hello', title: document.title, url: window.location.href }),
+          JSON.stringify({
+            type: 'hello',
+            title: document.title,
+            url: window.location.href,
+            protocol: AGENT_PROTOCOL,
+          }),
         )
       }
       socket.onmessage = (event) => {

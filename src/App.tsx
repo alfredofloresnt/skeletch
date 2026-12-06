@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import ArrangeBar from './components/ArrangeBar'
 import Canvas from './components/Canvas'
 import Inspector from './components/Inspector'
 import SidePanel from './components/SidePanel'
@@ -47,6 +48,9 @@ import {
   isAppClipboardTransfer,
   writeAppClipboardMarker,
 } from './lib/appClipboard'
+import { alignElements, countArrangeUnits, distributeElements } from './lib/arrange'
+import type { AlignMode, DistributeAxis } from './lib/arrange'
+import { autosaveEnabled, loadAutosave, saveAutosave } from './lib/autosave'
 import { exportArtboardPng, exportArtboardsZip } from './lib/exportPng'
 import { canAcceptFillImage, loadHtmlImage, readClipboardImage } from './lib/fillImage'
 import { importSvg, readSvgFromTransfer } from './lib/importSvg'
@@ -56,6 +60,7 @@ import {
   boundsCenter,
   clamp,
   getBounds,
+  sortByZ,
 } from './lib/geometry'
 import type {
   Artboard,
@@ -64,6 +69,7 @@ import type {
   PenDraft,
   PlaceTool,
   Point,
+  Rect,
   WireElement,
 } from './lib/types'
 import { isCustomPlace, isDrawTool } from './lib/types'
@@ -84,6 +90,8 @@ import type { SideTab } from './components/SidePanel'
 import './App.css'
 
 const HISTORY_LIMIT = 100
+const AUTOSAVE_DELAY_MS = 600
+const DUPLICATE_OFFSET = 16
 const DEFAULT_PASTE_IMAGE_W = 320
 const DEFAULT_PASTE_IMAGE_H = 240
 
@@ -100,6 +108,41 @@ type HistorySnapshot = {
 }
 
 type PaletteDrag = { tool: PlaceTool; label: string; x: number; y: number }
+
+function cloneSnapshot(current: HistorySnapshot): HistorySnapshot {
+  return {
+    ...current,
+    artboards: current.artboards.map((ab) => ({ ...ab })),
+    elements: current.elements.map((el) => ({ ...el })),
+    variables: current.variables.map((v) => ({ ...v })),
+    components: current.components.map((c) => ({
+      ...c,
+      parts: c.parts.map((p) => ({ ...p })),
+    })),
+    selectedIds: [...current.selectedIds],
+  }
+}
+
+function pushBounded(stack: HistorySnapshot[], snapshot: HistorySnapshot) {
+  stack.push(snapshot)
+  if (stack.length > HISTORY_LIMIT) stack.shift()
+}
+
+/**
+ * Inside an edited group its atoms align on their own instead of moving the whole group,
+ * so arrange sees them as ungrouped; `restore` puts the group id back afterwards.
+ */
+function arrangeScope(elements: WireElement[], editingGroupId: string | null) {
+  if (!editingGroupId) return { scoped: elements, restore: (next: WireElement[]) => next }
+  const members = new Set(
+    elements.filter((el) => el.groupId === editingGroupId).map((el) => el.id),
+  )
+  return {
+    scoped: elements.map((el) => (members.has(el.id) ? { ...el, groupId: null } : el)),
+    restore: (next: WireElement[]) =>
+      next.map((el) => (members.has(el.id) ? { ...el, groupId: editingGroupId } : el)),
+  }
+}
 
 export default function App() {
   const initialBoard = useMemo(() => defaultArtboard(), [])
@@ -133,8 +176,13 @@ export default function App() {
   editingTextIdRef.current = editingTextId
   penDraftRef.current = penDraft
   const historyRef = useRef<HistorySnapshot[]>([])
+  const redoRef = useRef<HistorySnapshot[]>([])
   const documentRef = useRef<HistorySnapshot | null>(null)
   const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
+  /** Stays false under ?nosave, and until restore has run so the blank start never overwrites the save. */
+  const [autosaveReady, setAutosaveReady] = useState(false)
+  const autosaveDirtyRef = useRef(false)
 
   const activeArtboard =
     artboards.find((ab) => ab.id === activeArtboardId) || artboards[0] || initialBoard
@@ -193,43 +241,74 @@ export default function App() {
   const recordHistory = useCallback(() => {
     const current = documentRef.current
     if (!current) return
-    historyRef.current.push({
-      ...current,
-      artboards: current.artboards.map((ab) => ({ ...ab })),
-      elements: current.elements.map((el) => ({ ...el })),
-      variables: current.variables.map((v) => ({ ...v })),
-      components: current.components.map((c) => ({
-        ...c,
-        parts: c.parts.map((p) => ({ ...p })),
-      })),
-      selectedIds: [...current.selectedIds],
-    })
-    if (historyRef.current.length > HISTORY_LIMIT) historyRef.current.shift()
+    pushBounded(historyRef.current, cloneSnapshot(current))
+    redoRef.current = []
     setCanUndo(true)
+    setCanRedo(false)
   }, [])
 
-  const undo = useCallback(() => {
-    const previous = historyRef.current.pop()
-    if (!previous) return
-    setArtboards(previous.artboards)
-    setActiveArtboardId(previous.activeArtboardId)
-    setSnapOn(previous.snapOn)
-    setElements(previous.elements)
-    setVariables(previous.variables)
-    setComponents(previous.components)
-    setSelectedIds(previous.selectedIds)
-    setEditingGroupId(previous.editingGroupId)
+  /** Swap `snapshot` in for the live document; the outgoing state goes onto `stash`. */
+  const travel = useCallback((snapshot: HistorySnapshot, stash: HistorySnapshot[]) => {
+    const current = documentRef.current
+    if (current) pushBounded(stash, cloneSnapshot(current))
+    // Repeated undo/redo before the next render must see this state, not the stale one.
+    documentRef.current = snapshot
+    setArtboards(snapshot.artboards)
+    setActiveArtboardId(snapshot.activeArtboardId)
+    setSnapOn(snapshot.snapOn)
+    setElements(snapshot.elements)
+    setVariables(snapshot.variables)
+    setComponents(snapshot.components)
+    setSelectedIds(snapshot.selectedIds)
+    setEditingGroupId(snapshot.editingGroupId)
     setEditingTextId(null)
     setEditingPathId(null)
     setPenDraft(null)
-    setArtboardSelected(previous.artboardSelected)
+    setArtboardSelected(snapshot.artboardSelected)
     setPlaceTool(null)
     setCanUndo(historyRef.current.length > 0)
+    setCanRedo(redoRef.current.length > 0)
   }, [])
+
+  /** False when there is nothing to undo. */
+  const undo = useCallback((): boolean => {
+    const previous = historyRef.current.pop()
+    if (previous) travel(previous, redoRef.current)
+    return Boolean(previous)
+  }, [travel])
+
+  const redo = useCallback((): boolean => {
+    const next = redoRef.current.pop()
+    if (next) travel(next, historyRef.current)
+    return Boolean(next)
+  }, [travel])
+
+  /** Pan (and zoom out if needed) so a world-space rect is in view; leave the view alone if it already is. */
+  const revealRect = (rect: Rect) => {
+    const wrap = stageWrapRef.current
+    if (!wrap) return
+    const pad = 48
+    const vw = wrap.clientWidth
+    const vh = wrap.clientHeight
+    const w = Math.max(rect.w, 1)
+    const h = Math.max(rect.h, 1)
+    const left = rect.x * zoom + pan.x
+    const top = rect.y * zoom + pan.y
+    if (left >= pad && top >= pad && left + w * zoom <= vw - pad && top + h * zoom <= vh - pad) return
+    const fit = Math.min((vw - pad * 2) / w, (vh - pad * 2) / h)
+    const next = clamp(Math.min(zoom, fit), MIN_ZOOM, MAX_ZOOM)
+    setZoom(next)
+    setPan({ x: vw / 2 - (rect.x + w / 2) * next, y: vh / 2 - (rect.y + h / 2) * next })
+  }
 
   const agentBridge = useAgentBridge({
     getState: () => documentRef.current!,
-    apply: ({ next, mutates }: AgentOutcome) => {
+    apply: ({ next, mutates, reveal }: AgentOutcome) => {
+      if (reveal) {
+        const board = (next?.artboards ?? artboards).find((ab) => ab.id === reveal.artboardId)
+        const local = reveal.rect ?? (board && { x: 0, y: 0, w: board.width, h: board.height })
+        if (board && local) revealRect({ ...local, x: local.x + board.x, y: local.y + board.y })
+      }
       if (!next) return
       if (mutates) recordHistory()
       setArtboards(next.artboards)
@@ -245,7 +324,7 @@ export default function App() {
       setEditingPathId(null)
       setPenDraft(null)
     },
-    undo,
+    history: (direction) => (direction === 'undo' ? undo() : redo()),
   })
 
   const updateElement = useCallback(
@@ -624,11 +703,10 @@ export default function App() {
     if (next.pan != null) setPan(next.pan)
   }, [])
 
-  const fitArtboard = () => {
+  const fitBoard = useCallback((ab: Artboard) => {
     const wrap = stageWrapRef.current
     if (!wrap) return
     const pad = 80
-    const ab = activeArtboard
     const zw = (wrap.clientWidth - pad) / ab.width
     const zh = (wrap.clientHeight - pad) / ab.height
     const next = clamp(Math.min(zw, zh), MIN_ZOOM, MAX_ZOOM)
@@ -637,22 +715,65 @@ export default function App() {
       x: (wrap.clientWidth - ab.width * next) / 2 - ab.x * next,
       y: (wrap.clientHeight - ab.height * next) / 2 - ab.y * next,
     })
-  }
+  }, [])
+
+  const fitArtboard = () => fitBoard(activeArtboard)
 
   useEffect(() => {
-    const wrap = stageWrapRef.current
-    if (!wrap) return
-    const ab = initialBoard
-    const pad = 80
-    const zw = (wrap.clientWidth - pad) / ab.width
-    const zh = (wrap.clientHeight - pad) / ab.height
-    const next = clamp(Math.min(zw, zh), MIN_ZOOM, MAX_ZOOM)
-    setZoom(next)
-    setPan({
-      x: (wrap.clientWidth - ab.width * next) / 2,
-      y: (wrap.clientHeight - ab.height * next) / 2,
+    fitBoard(initialBoard)
+  }, [fitBoard, initialBoard])
+
+  // Restore the autosaved document once on startup. Not an undo step: there is nothing before it.
+  useEffect(() => {
+    if (!autosaveEnabled()) return
+    let cancelled = false
+    void loadAutosave().then((doc) => {
+      if (cancelled) return
+      // Anything already edited (or pushed by an agent) wins over the stale save.
+      if (doc && !historyRef.current.length) {
+        const active = doc.artboards.find((ab) => ab.id === doc.activeArtboardId) || doc.artboards[0]
+        setArtboards(doc.artboards)
+        setActiveArtboardId(active.id)
+        setSnapOn(doc.snapOn)
+        setElements(doc.elements)
+        setVariables(doc.variables || [])
+        setComponents(doc.components || [])
+        setSelectedIds([])
+        setArtboardSelected(false)
+        fitBoard(active)
+      }
+      setAutosaveReady(true)
     })
-  }, [initialBoard])
+    return () => {
+      cancelled = true
+    }
+  }, [fitBoard])
+
+  const flushAutosave = useCallback(() => {
+    const current = documentRef.current
+    if (!autosaveDirtyRef.current || !current) return
+    autosaveDirtyRef.current = false
+    void saveAutosave(serializeWireframe(current))
+  }, [])
+
+  useEffect(() => {
+    if (!autosaveReady) return
+    autosaveDirtyRef.current = true
+    const timer = window.setTimeout(flushAutosave, AUTOSAVE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [autosaveReady, flushAutosave, artboards, activeArtboardId, snapOn, elements, variables, components])
+
+  // A reload inside the debounce window would otherwise drop the last change.
+  useEffect(() => {
+    if (!autosaveReady) return
+    window.addEventListener('pagehide', flushAutosave)
+    return () => window.removeEventListener('pagehide', flushAutosave)
+  }, [autosaveReady, flushAutosave])
+
+  const handleSave = useCallback(() => {
+    const current = documentRef.current
+    if (current) downloadWireframe(serializeWireframe(current))
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -662,9 +783,67 @@ export default function App() {
         return
       }
 
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      const mod = e.metaKey || e.ctrlKey
+      const key = e.key.toLowerCase()
+
+      if (mod && !e.shiftKey && key === 'z') {
         e.preventDefault()
         undo()
+        return
+      }
+
+      if ((mod && e.shiftKey && key === 'z') || (e.ctrlKey && !e.metaKey && key === 'y')) {
+        e.preventDefault()
+        redo()
+        return
+      }
+
+      if (mod && !e.shiftKey && key === 's') {
+        e.preventDefault()
+        handleSave()
+        return
+      }
+
+      if (mod && !e.shiftKey && key === 'd') {
+        // Always claim ⌘D so the browser never opens its bookmark dialog.
+        e.preventDefault()
+        const ids = expandSelectionForGroups(elements, selectedIds, editingGroupId)
+        const sources = sortByZ(elements.filter((el) => ids.includes(el.id)))
+        if (!sources.length) return
+        const { elements: copies } = duplicateElements(
+          sources,
+          ids,
+          DUPLICATE_OFFSET,
+          DUPLICATE_OFFSET,
+        )
+        const topZ = new Map<string, number>()
+        const created = copies.map((copy, i) => {
+          const z = topZ.get(copy.artboardId) ?? nextZ(elementsOnArtboard(elements, copy.artboardId))
+          topZ.set(copy.artboardId, z + 1)
+          // An atom duplicated while editing its group stays in that group.
+          const inEditedGroup = Boolean(editingGroupId) && sources[i].groupId === editingGroupId
+          return { ...copy, z, ...(inEditedGroup ? { groupId: editingGroupId } : {}) }
+        })
+        recordHistory()
+        setElements((prev) => [...prev, ...created])
+        setSelectedIds(created.map((el) => el.id))
+        setArtboardSelected(false)
+        if (!created.some((el) => el.groupId && el.groupId === editingGroupId)) {
+          setEditingGroupId(null)
+        }
+        return
+      }
+
+      if (mod && !e.shiftKey && (e.key === ']' || e.key === '[')) {
+        e.preventDefault()
+        if (!selectedIds.length) return
+        const reorder = e.key === ']' ? bringForward : sendBackward
+        const boardId =
+          elements.find((el) => selectedIds.includes(el.id))?.artboardId || activeArtboardId
+        recordHistory()
+        setElements((prev) =>
+          mapArtboardElements(prev, boardId, (scoped) => reorder(scoped, selectedIds)),
+        )
         return
       }
 
@@ -811,6 +990,8 @@ export default function App() {
     elements,
     recordHistory,
     undo,
+    redo,
+    handleSave,
     artboardSelected,
     artboards,
     activeArtboardId,
@@ -1062,18 +1243,6 @@ export default function App() {
     setElements((prev) => clearVariableBindings(prev, id))
   }
 
-  const handleSave = () => {
-    const doc = serializeWireframe({
-      artboards,
-      activeArtboardId,
-      snapOn,
-      elements,
-      variables,
-      components,
-    })
-    downloadWireframe(doc)
-  }
-
   const handleOpen = async (file: File) => {
     try {
       const doc = await readWireframeFile(file)
@@ -1092,6 +1261,62 @@ export default function App() {
       const message = err instanceof Error ? err.message : 'Could not open .wireframe file'
       window.alert(message)
     }
+  }
+
+  const handleNewDocument = () => {
+    const empty =
+      !elements.length && !variables.length && !components.length && artboards.length <= 1
+    if (!empty && !window.confirm('Start a new document? The current one is replaced (Undo brings it back).')) {
+      return
+    }
+    recordHistory()
+    const board = defaultArtboard()
+    setArtboards([board])
+    setActiveArtboardId(board.id)
+    setElements([])
+    setVariables([])
+    setComponents([])
+    setSelectedIds([])
+    selectSingleArtboard(false)
+    setEditingGroupId(null)
+    setEditingTextId(null)
+    setEditingPathId(null)
+    setPenDraft(null)
+    setPlaceTool(null)
+    fitBoard(board)
+  }
+
+  // Arrange works on one artboard: the one holding the first selected element.
+  const arrange = useMemo(() => {
+    const boardId = elements.find((el) => selectedIds.includes(el.id))?.artboardId
+    const board = artboards.find((ab) => ab.id === boardId) || activeArtboard
+    const ids = selectedIds.filter((id) =>
+      elements.some((el) => el.id === id && el.artboardId === board.id),
+    )
+    const unitCount = countArrangeUnits(arrangeScope(elements, editingGroupId).scoped, ids)
+    return { board, ids, unitCount }
+  }, [elements, selectedIds, editingGroupId, artboards, activeArtboard])
+
+  const applyArrange = (fn: (scoped: WireElement[]) => WireElement[]) => {
+    const { scoped, restore } = arrangeScope(elements, editingGroupId)
+    const next = fn(scoped)
+    if (next === scoped) return
+    recordHistory()
+    setElements(restore(next))
+  }
+
+  const handleAlign = (mode: AlignMode) => {
+    // A lone unit has nothing to align against but its artboard.
+    const frame =
+      arrange.unitCount === 1
+        ? { x: 0, y: 0, w: arrange.board.width, h: arrange.board.height }
+        : undefined
+    applyArrange((scoped) => alignElements(scoped, arrange.ids, mode, frame))
+  }
+
+  const handleDistribute = (axis: DistributeAxis) => {
+    if (arrange.unitCount < 3) return
+    applyArrange((scoped) => distributeElements(scoped, arrange.ids, axis))
   }
 
   const canSaveComponent = useMemo(() => {
@@ -1130,10 +1355,13 @@ export default function App() {
         }
         onExportAll={() => exportArtboards(artboards.map((ab) => ab.id))}
         onFit={fitArtboard}
+        onNewDocument={handleNewDocument}
         onSave={handleSave}
         onOpen={handleOpen}
         onUndo={undo}
         canUndo={canUndo}
+        onRedo={redo}
+        canRedo={canRedo}
         agentStatus={agentBridge.status}
         onToggleAgent={() => agentBridge.setEnabled(!agentBridge.enabled)}
       />
@@ -1336,6 +1564,13 @@ export default function App() {
           onRotateSelection={handleRotateSelection}
           editingGroupId={editingGroupId}
           onEditGroup={setEditingGroupId}
+          arrangeBar={
+            <ArrangeBar
+              unitCount={arrange.unitCount}
+              onAlign={handleAlign}
+              onDistribute={handleDistribute}
+            />
+          }
         />
       </div>
     </div>

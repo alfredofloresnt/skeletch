@@ -53,6 +53,27 @@ function imageParts(x: number, y: number, w: number, h: number, name = 'Image'):
   ]
 }
 
+function textAtom(
+  text: string,
+  fontSize: number,
+  name: string,
+  box: Pick<LayoutPart, 'x' | 'y' | 'w' | 'h'>,
+  overrides: Partial<LayoutPart> = {},
+): LayoutPart {
+  return atom('text', {
+    ...box,
+    text,
+    fontSize,
+    textAlign: 'left',
+    verticalAlign: 'middle',
+    name,
+    ...overrides,
+  })
+}
+
+const INK = '#1a1a1a'
+const MUTED = 0.6
+
 /** Relative layouts (origin top-left of composition). */
 const COMPOSED_LAYOUTS: Record<ComposedKind, () => LayoutPart[]> = {
   image: () => imageParts(0, 0, 160, 120),
@@ -217,12 +238,155 @@ const COMPOSED_LAYOUTS: Record<ComposedKind, () => LayoutPart[]> = {
     }
     return cells
   },
+  radio: () => [
+    atom('circle', { x: 0, y: 2, w: 20, h: 20, name: 'Ring' }),
+    atom('circle', { x: 5, y: 7, w: 10, h: 10, fill: INK, name: 'Dot' }),
+    textAtom('Option', 14, 'Label', { x: 28, y: 2, w: 100, h: 20 }),
+  ],
+  textarea: () => [
+    atom('rect', { x: 0, y: 0, w: 240, h: 96, cornerRadius: 4, name: 'Field' }),
+    textAtom('Write a message…', 14, 'Placeholder', { x: 12, y: 10, w: 216, h: 60 }, {
+      verticalAlign: 'top',
+    }),
+    atom('line', { x: 224, y: 88, w: 10, h: -10, name: 'Grip 1' }),
+    atom('line', { x: 229, y: 88, w: 5, h: -5, name: 'Grip 2' }),
+  ],
+  tabs: () => [
+    ...['Overview', 'Details', 'Reviews'].map((label, i) =>
+      textAtom(label, 14, `Tab ${i + 1} label`, { x: i * 96, y: 0, w: 96, h: 36 }, {
+        textAlign: 'middle',
+        opacity: i === 0 ? 1 : MUTED,
+      }),
+    ),
+    atom('line', { x: 0, y: 40, w: 288, h: 0, strokeWidth: 1, name: 'Baseline' }),
+    atom('line', { x: 0, y: 38, w: 96, h: 0, strokeWidth: 4, name: 'Indicator' }),
+  ],
+  navbar: () => [
+    atom('rect', { x: 0, y: 0, w: 720, h: 56, name: 'Bar' }),
+    atom('circle', { x: 24, y: 16, w: 24, h: 24, fill: INK, name: 'Logo mark' }),
+    textAtom('Brand', 16, 'Logo', { x: 56, y: 16, w: 96, h: 24 }),
+    ...['Home', 'Product', 'Pricing', 'About'].map((label, i) =>
+      textAtom(label, 14, `Link ${i + 1}`, { x: 232 + i * 88, y: 16, w: 88, h: 24 }, {
+        textAlign: 'middle',
+      }),
+    ),
+    atom('rect', { x: 600, y: 8, w: 104, h: 40, cornerRadius: 6, name: 'Button' }),
+    textAtom('Sign up', 14, 'Button label', { x: 600, y: 8, w: 104, h: 40 }, {
+      textAlign: 'middle',
+    }),
+  ],
+  tabbar: () => [
+    atom('rect', { x: 0, y: 0, w: 390, h: 64, name: 'Bar' }),
+    ...['Home', 'Search', 'Saved', 'Profile'].flatMap((label, i) => {
+      // Four equal slots across 390px, rounded to whole pixels.
+      const left = Math.round((i * 390) / 4)
+      const slot = Math.round(((i + 1) * 390) / 4) - left
+      const active = i === 0
+      return [
+        atom('rect', {
+          x: left + Math.round((slot - 24) / 2),
+          y: 10,
+          w: 24,
+          h: 24,
+          cornerRadius: 6,
+          fill: active ? INK : 'transparent',
+          name: `Tab ${i + 1} icon`,
+        }),
+        textAtom(label, 12, `Tab ${i + 1} label`, { x: left, y: 38, w: slot, h: 16 }, {
+          textAlign: 'middle',
+          opacity: active ? 1 : MUTED,
+        }),
+      ]
+    }),
+  ],
+  list: () =>
+    [0, 1, 2].flatMap((r) => {
+      const top = r * 72
+      const n = r + 1
+      return [
+        atom('circle', { x: 0, y: top, w: 40, h: 40, name: `Row ${n} avatar` }),
+        textAtom(`List item ${n}`, 16, `Row ${n} title`, { x: 56, y: top, w: 264, h: 20 }),
+        textAtom('Supporting text', 13, `Row ${n} subtitle`, { x: 56, y: top + 22, w: 264, h: 18 }, {
+          opacity: MUTED,
+        }),
+        atom('line', { x: 0, y: top + 56, w: 320, h: 0, strokeWidth: 1, name: `Row ${n} divider` }),
+      ]
+    }),
+  table: () => {
+    const colW = 120
+    const rowH = 40
+    const rows = [
+      ['Item one', 'Active', 'Jan 12', '$120'],
+      ['Item two', 'Pending', 'Feb 03', '$85'],
+      ['Item three', 'Done', 'Mar 21', '$240'],
+    ]
+    const parts: LayoutPart[] = [
+      atom('rect', { x: 0, y: 0, w: colW * 4, h: rowH * 4, cornerRadius: 4, name: 'Frame' }),
+      ...['Name', 'Status', 'Date', 'Amount'].map((label, c) =>
+        textAtom(label, 14, `Header ${c + 1}`, { x: c * colW + 12, y: 0, w: colW - 24, h: rowH }),
+      ),
+      atom('line', { x: 0, y: rowH, w: colW * 4, h: 0, name: 'Header divider' }),
+    ]
+    rows.forEach((cells, r) => {
+      const y = (r + 1) * rowH
+      if (r > 0) {
+        parts.push(atom('line', { x: 0, y, w: colW * 4, h: 0, strokeWidth: 1, name: `Row ${r} divider` }))
+      }
+      cells.forEach((text, c) => {
+        parts.push(
+          textAtom(text, 13, `Row ${r + 1} cell ${c + 1}`, { x: c * colW + 12, y, w: colW - 24, h: rowH }, {
+            opacity: 0.8,
+          }),
+        )
+      })
+    })
+    return parts
+  },
+  avatar: () => [
+    atom('circle', { x: 0, y: 0, w: 48, h: 48, name: 'Circle' }),
+    textAtom('AB', 16, 'Initials', { x: 0, y: 0, w: 48, h: 48 }, { textAlign: 'middle' }),
+  ],
+  badge: () => [
+    atom('rect', { x: 0, y: 0, w: 56, h: 24, cornerRadius: 12, name: 'Pill' }),
+    textAtom('New', 12, 'Label', { x: 0, y: 0, w: 56, h: 24 }, { textAlign: 'middle' }),
+  ],
+  progress: () => [
+    atom('rect', { x: 0, y: 0, w: 200, h: 8, cornerRadius: 4, name: 'Track' }),
+    atom('rect', { x: 0, y: 0, w: 120, h: 8, cornerRadius: 4, fill: INK, name: 'Fill' }),
+  ],
+  modal: () => [
+    atom('rect', { x: 0, y: 0, w: 400, h: 216, cornerRadius: 8, name: 'Panel' }),
+    textAtom('Dialog title', 18, 'Title', { x: 24, y: 20, w: 320, h: 32 }),
+    atom('line', { x: 360, y: 28, w: 16, h: 16, name: 'Close 1' }),
+    atom('line', { x: 360, y: 44, w: 16, h: -16, name: 'Close 2' }),
+    textAtom(
+      'Short supporting copy that explains what this dialog is for and what happens next.',
+      14,
+      'Body',
+      { x: 24, y: 64, w: 352, h: 64 },
+      { verticalAlign: 'top' },
+    ),
+    atom('rect', { x: 160, y: 152, w: 104, h: 40, cornerRadius: 6, name: 'Secondary button' }),
+    textAtom('Cancel', 14, 'Secondary label', { x: 160, y: 152, w: 104, h: 40 }, {
+      textAlign: 'middle',
+    }),
+    atom('rect', { x: 272, y: 152, w: 104, h: 40, cornerRadius: 6, fill: INK, name: 'Primary button' }),
+    textAtom('Confirm', 14, 'Primary label', { x: 272, y: 152, w: 104, h: 40 }, {
+      textAlign: 'middle',
+      fill: '#ffffff',
+    }),
+  ],
 }
 
 export const COMPOSED_KINDS = Object.keys(COMPOSED_LAYOUTS) as ComposedKind[]
 
 export function isComposedKind(type: string): type is ComposedKind {
   return COMPOSED_KINDS.includes(type as ComposedKind)
+}
+
+/** Fresh relative parts of a built-in widget (origin at its top-left). */
+export function composedParts(kind: ComposedKind): LayoutPart[] {
+  return COMPOSED_LAYOUTS[kind]()
 }
 
 /** Preview atoms for palette thumbnails (light strokes on dark panel). */

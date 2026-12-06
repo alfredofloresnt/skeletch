@@ -1257,6 +1257,43 @@ textarea {
   min-width: 0;
 }
 
+.inspector .font-select {
+  width: 100%;
+  margin-bottom: 0.45rem;
+  font-size: 0.85rem;
+}
+
+.font-style-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.35rem;
+  align-items: center;
+  margin-bottom: 0.45rem;
+}
+
+.font-style-row select {
+  min-width: 0;
+  height: 2rem;
+}
+
+.font-toggle {
+  font-size: 0.9rem;
+  font-family: Georgia, serif;
+}
+
+.font-toggle--italic {
+  font-style: italic;
+}
+
+.font-toggle--underline {
+  text-decoration: underline;
+}
+
+.font-fit-btn {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
 /* —— Canvas —— */
 .stage-wrap {
   position: relative;

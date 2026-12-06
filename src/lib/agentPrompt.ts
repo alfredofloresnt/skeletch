@@ -1,5 +1,7 @@
-import { COMPOSED_TYPES, FRAME_PRESETS } from './constants'
-import { WIREFRAME_VERSION } from './wireframeFormat'
+// No DOM and explicit .ts extensions: mcp/server.ts imports this module to serve get_guide
+// without a Skeletch tab attached.
+import { COMPOSED_TYPES, FRAME_PRESETS, WIREFRAME_VERSION } from './constants.ts'
+import { DEFAULT_FONT_FAMILY, FONT_CATALOG, FONT_CATEGORIES, type FontEntry } from './fontCatalog.ts'
 
 export type AgentPromptMode = 'create' | 'clone'
 
@@ -7,7 +9,27 @@ const PRESET_LIST = FRAME_PRESETS.map(
   (p) => `"${p.id}" (${p.width}×${p.height})`,
 ).join(', ')
 
+const WIDGET_KINDS = COMPOSED_TYPES.map((c) => c.type).join(', ')
+
 const GROUP_KINDS = [...COMPOSED_TYPES.map((c) => `"${c.type}"`), '"group"'].join(', ')
+
+/** "100–900" for a run of every 100, otherwise the list. */
+function weightLabel(weights: number[]): string {
+  const run = weights.every((w, i) => i === 0 || w - weights[i - 1] === 100)
+  return run && weights.length > 2 ? `${weights[0]}–${weights.at(-1)}` : weights.join('/')
+}
+
+function fontLabel(font: FontEntry): string {
+  if (font.source === 'system') return `${font.family} (system)`
+  return `${font.family} ${weightLabel(font.weights)}${font.italics ? ' i' : ''}`
+}
+
+/** One line per category: "Sans serif: Inter 100–900 i, …" (i = italics available). */
+export function fontCatalogText(): string {
+  return FONT_CATEGORIES.map(
+    (c) => `- ${c.label}: ${FONT_CATALOG.filter((f) => f.category === c.id).map(fontLabel).join(', ')}`,
+  ).join('\n')
+}
 
 const SCHEMA = `\`\`\`ts
 // Root document — save as <name>.wireframe (plain JSON, UTF-8)
@@ -53,6 +75,12 @@ interface WireElement {
   fontSize?: number                // "text" only, px
   textAlign?: "left" | "middle" | "right"
   verticalAlign?: "top" | "middle" | "bottom"
+  fontFamily?: string              // "text" only; default "${DEFAULT_FONT_FAMILY}" (see Fonts)
+  fontWeight?: number              // 100..900, default 400
+  italic?: boolean
+  underline?: boolean
+  lineHeight?: number              // multiple of fontSize, 0.5..5, default 1.2
+  letterSpacing?: number           // px added after each character, default 0
   pathClosed?: boolean             // "path" only
   pathVertices?: PathVertex[]      // "path" only, coordinates normalized 0..100 inside the box
   groupId?: string | null          // elements sharing a groupId move/select together
@@ -61,6 +89,7 @@ interface WireElement {
   fillVar?: string | null          // DesignVariable id (color) bound to fill
   fontSizeVar?: string | null      // DesignVariable id (number) bound to fontSize
   cornerRadiusVar?: string | null  // DesignVariable id (number) bound to cornerRadius
+  locked?: boolean                 // the user cannot move or resize it until unlocked
 }
 
 // Paint: "#rrggbb" | "transparent"
@@ -91,11 +120,15 @@ interface DesignVariable {
 interface CustomComponentDef {     // reusable component library
   id: string
   name: string
-  // WireElement fields without id/z/artboardId/group*/…Var; x/y relative to the component's top-left
+  // WireElement fields without id/z/artboardId/group*/…Var/locked; x/y relative to the component's top-left
   parts: Omit<WireElement, "id" | "z" | "artboardId" | "groupId" | "groupName" | "groupKind"
-    | "fillVar" | "fontSizeVar" | "cornerRadiusVar">[]
+    | "fillVar" | "fontSizeVar" | "cornerRadiusVar" | "locked">[]
 }
 \`\`\``
+
+const FONTS = `## Fonts
+fontFamily takes any family below (weights it ships; "i" = italics). Any other Google Fonts family name is loaded on a best-effort basis. Without fontFamily, text uses ${DEFAULT_FONT_FAMILY}.
+${fontCatalogText()}`
 
 const RULES = `## Rules
 - Output ONE valid JSON object that matches the schema. No comments, no trailing commas, no markdown around it when writing the file.
@@ -107,7 +140,7 @@ const RULES = `## Rules
 - "circle": ellipse filling its box.
 - "triangle": points up (top-center, bottom-right, bottom-left).
 - "line": starts at (x, y) and ends at (x + w, y + h); w/h may be negative or 0. Uses stroke only.
-- "text": single text block. Set fill to the text color, stroke "transparent", strokeWidth 0. Size the box to fit the text (≈ fontSize × 1.2 per line, ≈ 0.55 × fontSize per character).
+- "text": single text block that wraps inside w and is clipped to h. Set fill to the text color, stroke "transparent", strokeWidth 0. Size the box to fit the text: height ≈ lines × fontSize × lineHeight (1.2 default); width ≈ 0.55 × fontSize per character for most sans fonts (wider for display and mono fonts).
 - "image": placeholder box with an X unless fillImage is a data URL. Use it for photos, avatars, illustrations, and maps.
 - "path": vector shape (icons, logos, curves). Vertices are normalized to the element box (0..100 on both axes).
 - Composite widgets (buttons, inputs, cards…) are several atomic elements that share the same groupId, groupName, and groupKind.
@@ -129,17 +162,18 @@ const EXAMPLE = `## Minimal example
   ],
   "elements": [
     { "id": "el_bg", "type": "rect", "artboardId": "ab_login", "name": "Background",
-      "x": 0, "y": 0, "w": 390, "h": 844, "z": 1,
+      "x": 0, "y": 0, "w": 390, "h": 844, "z": 1, "locked": true,
       "fill": "linear-gradient(180deg, #ffffff 0%, #eef2f7 100%)", "stroke": "transparent", "strokeWidth": 0, "opacity": 1 },
     { "id": "el_title", "type": "text", "artboardId": "ab_login", "name": "Title",
       "x": 24, "y": 120, "w": 342, "h": 40, "z": 2, "text": "Welcome back", "fontSize": 32,
+      "fontFamily": "Inter", "fontWeight": 700, "letterSpacing": -0.5,
       "textAlign": "left", "verticalAlign": "middle", "fill": "#1a1a1a", "stroke": "transparent", "strokeWidth": 0, "opacity": 1 },
     { "id": "el_btn_bg", "type": "rect", "artboardId": "ab_login", "name": "Button · bg",
       "x": 24, "y": 720, "w": 342, "h": 52, "z": 3, "cornerRadius": 12,
       "fill": "#1f6feb", "fillVar": "var_primary", "stroke": "transparent", "strokeWidth": 0, "opacity": 1,
       "groupId": "grp_signin", "groupName": "Sign in button", "groupKind": "button" },
     { "id": "el_btn_label", "type": "text", "artboardId": "ab_login", "name": "Button · label",
-      "x": 24, "y": 720, "w": 342, "h": 52, "z": 4, "text": "Sign in", "fontSize": 16,
+      "x": 24, "y": 720, "w": 342, "h": 52, "z": 4, "text": "Sign in", "fontSize": 16, "fontFamily": "Inter", "fontWeight": 600,
       "textAlign": "middle", "verticalAlign": "middle", "fill": "#ffffff", "stroke": "transparent", "strokeWidth": 0, "opacity": 1,
       "groupId": "grp_signin", "groupName": "Sign in button", "groupKind": "button" }
   ]
@@ -160,7 +194,7 @@ Design to create:
 Clone the reference UI I provide (screenshot, URL, or existing code) into a \`.wireframe\` document that is as faithful as possible:
 - Use one artboard per screen. Match the reference dimensions (e.g. 390×844 phone, 1440×900 desktop); use "custom" when none of the presets fit.
 - Measure positions and sizes from the reference and reproduce them in artboard-local pixels.
-- Copy all visible text verbatim, with matching font sizes, alignment, and colors.
+- Copy all visible text verbatim, with matching font sizes, weights, alignment, and colors; pick the closest font from the list.
 - Sample exact colors as hex. Turn repeated colors and sizes into variables.
 - Rebuild icons and logos as "path" elements when practical; use "image" placeholders for photos and illustrations.
 - Group each widget (button, input, card, nav item…) with a shared groupId and a fitting groupKind.
@@ -170,16 +204,57 @@ Reference to clone:
 <attach or paste the screenshot / URL / code here>`,
 }
 
-const LIVE_NOTES = `## Live editing (MCP)
-- You are editing the document open in the user's browser. Every mutating tool call is one undo step for the user (⌘Z).
-- Call get_document first to learn the artboard ids and existing elements, and screenshot to check your work visually.
-- add_elements fills in ids, z (stacked on top, in array order), and per-type defaults for anything you omit.
-- Pass group: { name, kind } to add_elements to make the new elements one widget, or use insert_widget for the built-in widgets (${GROUP_KINDS.replace(', "group"', '')}).
-- update_elements patches only the fields you pass. Setting fillVar / fontSizeVar / cornerRadiusVar to a variable id also applies its value; set_variable updates every bound element.`
+const GUIDE = `# Skeletch live editing
+You edit the document open in the user's Skeletch tab; changes show up as you make them. Each call is one undo step for the user, so wrap a sequence of edits in batch.
 
-/** Schema + rules for agents editing the live document through the MCP bridge. */
+## Workflow
+1. get_document: an outline per artboard (back-to-front layer tree; groups and elements with box [x, y, w, h]), variables, components, selection. Then get_elements for the full fields of what you will change.
+2. Edit with targeted tools, several at a time in batch: one undo step, all or nothing.
+3. check_layout: off-artboard elements, clipped, overlapping or low-contrast text, tiny sizes, fonts that did not load. Fix what it reports.
+4. screenshot: the whole artboard to judge the composition, ids or a region to inspect details (small crops are enlarged).
+5. select the result so the user sees it (reveal pans their view to it).
+
+## Conventions
+- Coordinates are artboard-local px; every box is [x, y, w, h].
+- Wherever a tool takes ids, an entry is an element id or a group id (a group id stands for all its members).
+- Mutations return the ids and boxes they produced plus warnings (off-artboard, clipped text, unknown font); read those instead of re-reading the document.
+- Work on whole widgets with transform_elements (move, resize, change artboard), duplicate_elements (count repeats rows and grids) and arrange_elements (align, distribute) instead of recomputing each member.
+- Inside a batch, refer to things you create by giving them ids yourself: add_elements element id and group.id, insert_widget id (its parts become "<id>/<part-name-slug>", e.g. "signin/label"), add_artboard id, set_variable id. duplicate_elements names copies "<id>-2", "<id>-3", … (next free number).
+- update_elements on a group id restyles all members: text fields reach only its text, but fill / stroke reach every member (fill is the text color on text).
+- Invalid input is an error and changes nothing: unknown fields, bad paints, unknown variable or element ids.
+- undo / redo affect the user's history too; use them only to revert your own last step.
+
+## Element fields
+- type: rect | circle | triangle | line | text | image | path. Omitted fields get per-type defaults (shapes: stroke "#1a1a1a" 2px, fill transparent; text: fill "#1a1a1a", fontSize 16, textAlign "left", verticalAlign "top", no stroke).
+- name; x, y, w, h (w/h > 0 except for lines); z (higher is on top; new elements stack on top); rotation (degrees, clockwise).
+- fill / stroke paint: "#rrggbb" (#rgb and rgb(r, g, b) are accepted and normalized), "transparent", "linear-gradient(<deg>deg, #hex <0-100>%, #hex <0-100>%)" (0deg = up) or "radial-gradient(circle, #hex <0-100>%, #hex <0-100>%)", exactly two stops. No alpha colors: use opacity (0..1).
+- strokeWidth (0 = none); cornerRadius (rect, image); shadows [{ x, y, blur, color "#rrggbb", opacity }]; fillImage "data:image/…" (cover fit) or null.
+- line: from (x, y) to (x + w, y + h); w or h may be 0 or negative; stroke only. triangle points up. circle fills its box. image is a placeholder box with an X unless fillImage is set.
+- path: pathClosed, pathVertices [{ x, y, in?, out? }] normalized 0..100 inside the box; in/out are Bézier handle offsets from the anchor.
+- groupId / groupName / groupKind (a widget kind or "group"): elements sharing a groupId move and select together.
+- fillVar / fontSizeVar / cornerRadiusVar bind a variable (the literal follows it); setting the literal clears the binding.
+- locked: the user cannot move or resize it in the editor.
+
+## Text
+- A text element is one block: fill is its color; it wraps inside w and is clipped to h.
+- text, fontSize, textAlign left | middle | right, verticalAlign top | middle | bottom, fontFamily, fontWeight 100–900 (snaps to the nearest weight the font ships), italic, underline, lineHeight (× fontSize, default 1.2), letterSpacing (px, default 0).
+- Sizing: add_elements gives a text element without w and h a box that hugs its text; with only w it wraps and gets the measured height. autoSize: "both" | "height" refits a text box once (add_elements, update_elements); the anchor follows textAlign / verticalAlign. measure_text sizes text before you place it.
+
+## Fonts
+Families (weights shipped; "i" = italics). Any other Google Fonts family name is loaded on a best-effort basis; check_layout reports fonts that did not load. Default: ${DEFAULT_FONT_FAMILY}.
+${fontCatalogText()}
+
+## Widgets
+insert_widget kinds: ${WIDGET_KINDS}, plus custom components by id or name. list_widgets gives each widget's size and part names with their default texts. Pass w / h to stretch the parts (font sizes stay), text to relabel ("Sign in" for a widget with one text part, or { "Part name": "text" }), anchor "top-left" to place by the top-left corner instead of the center. create_component turns elements into a reusable component.
+
+## Layout
+- Keep every element inside its artboard; artboards: ${PRESET_LIST} or custom.
+- Lay out on an 8px grid with consistent spacing and alignment; backgrounds first, then content, then text.
+- Group each widget and give groups and layers meaningful names; turn repeated colors and sizes into variables (set_variable).`
+
+/** The live-editing guide served by the MCP server's get_guide. */
 export function buildAgentGuide(): string {
-  return ['## .wireframe schema', SCHEMA, RULES, LIVE_NOTES].join('\n\n')
+  return GUIDE
 }
 
 export function buildAgentPrompt(mode: AgentPromptMode): string {
@@ -188,28 +263,8 @@ export function buildAgentPrompt(mode: AgentPromptMode): string {
     '## .wireframe schema',
     SCHEMA,
     RULES,
+    FONTS,
     EXAMPLE,
     '## Output\nReturn only the complete `.wireframe` JSON (or write it to a `.wireframe` file). I will load it in Skeletch with Open.',
   ].join('\n\n')
-}
-
-export async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return
-    } catch {
-      // Fall through to the legacy path (e.g. insecure context).
-    }
-  }
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.select()
-  const ok = document.execCommand('copy')
-  area.remove()
-  if (!ok) throw new Error('Clipboard unavailable')
 }

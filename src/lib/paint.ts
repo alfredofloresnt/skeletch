@@ -91,6 +91,41 @@ export function parsePaint(value: string | null | undefined): Paint {
   return { mode: 'solid', color: sanitizeColor(trimmed) }
 }
 
+const HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i
+const RGB_RE = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i
+const STRICT_STOP_RE = /^(#[0-9a-f]{3}|#[0-9a-f]{6}|transparent)\s+(\d*\.?\d+)%$/i
+
+/** "#rrggbb" for #rgb / #rrggbb (any case) / rgb(r, g, b), "transparent", or null when invalid. */
+export function normalizeColor(value: string): string | null {
+  const v = value.trim()
+  if (v.toLowerCase() === 'transparent') return 'transparent'
+  if (HEX_RE.test(v)) return sanitizeColor(v)
+  const rgb = RGB_RE.exec(v)
+  if (!rgb) return null
+  const channels = rgb.slice(1).map(Number)
+  if (channels.some((c) => c > 255)) return null
+  return `#${channels.map((c) => c.toString(16).padStart(2, '0')).join('')}`
+}
+
+/**
+ * Canonical form of a paint, or null when the value is not one the renderers understand
+ * (parsePaint would quietly fall back to a dark solid). Gradients need exactly two hex stops.
+ */
+export function normalizePaint(value: string): string | null {
+  const trimmed = value.trim()
+  if (!isGradient(trimmed)) return normalizeColor(trimmed)
+  const linear = trimmed.match(LINEAR_RE)
+  const radial = linear ? null : trimmed.match(RADIAL_RE)
+  const body = linear?.[2] ?? radial?.[1]
+  if (!body) return null
+  const parts = body.split(',').map((p) => p.trim())
+  if (parts.length !== 2 || !parts.every((p) => STRICT_STOP_RE.test(p))) return null
+  const stops = parseStops(body)
+  if (!stops || stops.some((s) => Number.isNaN(s.offset))) return null
+  if (linear) return serializePaint({ mode: 'linear', angle: ((Number(linear[1]) % 360) + 360) % 360, stops })
+  return serializePaint({ mode: 'radial', stops })
+}
+
 function formatStop(stop: ColorStop): string {
   const pct = Math.round(stop.offset * 100)
   return `${stop.color} ${pct}%`

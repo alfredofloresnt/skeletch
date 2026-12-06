@@ -1,9 +1,18 @@
 import { DEFAULTS } from './constants'
 import { drawImageCover, loadHtmlImage } from './fillImage'
+import { ensureFontsForElements } from './fonts'
 import { canvasPaintStyle, isVisiblePaint, toSolidCssColor } from './paint'
 import { pathVerticesToD } from './pathGeometry'
 import { shadowFilter, shadowRgba } from './shadow'
-import type { Artboard, WireElement } from './types'
+import {
+  applyTextStyle,
+  DEFAULT_FONT_SIZE,
+  fontMetrics,
+  lineHeightPx,
+  measureLine,
+  wrapTextLines,
+} from './textMeasure'
+import type { Artboard, Rect, WireElement } from './types'
 import { createZip, type ZipEntry } from './zip'
 
 type ImageCache = Map<string, HTMLImageElement>
@@ -52,67 +61,49 @@ function roundRect(
   ctx.closePath()
 }
 
-/** Match CSS word-break: break-word — wrap on spaces, then mid-word if needed. */
-function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-  const lines: string[] = []
-  for (const paragraph of String(text).split('\n')) {
-    if (!paragraph) {
-      lines.push('')
-      continue
-    }
-    let line = ''
-    for (const word of paragraph.split(' ')) {
-      const next = line ? `${line} ${word}` : word
-      if (ctx.measureText(next).width <= maxWidth) {
-        line = next
-        continue
-      }
-      if (line) lines.push(line)
-      if (ctx.measureText(word).width <= maxWidth) {
-        line = word
-        continue
-      }
-      let chunk = ''
-      for (const ch of word) {
-        const trial = chunk + ch
-        if (chunk && ctx.measureText(trial).width > maxWidth) {
-          lines.push(chunk)
-          chunk = ch
-        } else {
-          chunk = trial
-        }
-      }
-      line = chunk
-    }
-    if (line) lines.push(line)
+function paintTextLine(
+  ctx: CanvasRenderingContext2D,
+  line: string,
+  x: number,
+  baseline: number,
+  manualSpacing: number,
+): void {
+  if (!manualSpacing) {
+    ctx.fillText(line, x, baseline)
+    return
   }
-  return lines
+  // No native canvas letterSpacing: place characters one by one like CSS does.
+  let cx = x
+  for (const ch of line) {
+    ctx.fillText(ch, cx, baseline)
+    cx += ctx.measureText(ch).width + manualSpacing
+  }
 }
 
+/** Mirrors TextWireElement: CSS line boxes (half-leading), pre-wrap, letter spacing, underline. */
 function paintText(ctx: CanvasRenderingContext2D, el: WireElement): void {
-  const fontSize = el.fontSize || 16
-  const lineHeight = fontSize * 1.2
+  const fontSize = el.fontSize || DEFAULT_FONT_SIZE
+  const lineH = lineHeightPx(el)
   const maxW = Math.max(el.w, 1)
   const maxH = Math.max(el.h, 1)
   const ta = el.textAlign || 'left'
-  const align: CanvasTextAlign = ta === 'middle' ? 'center' : ta
-
-  ctx.fillStyle = toSolidCssColor(el.fill, '#1a1a1a')
-  ctx.font = `${fontSize}px "IBM Plex Mono", ui-monospace, monospace`
-  ctx.textBaseline = 'top'
-  ctx.textAlign = align
-
-  let tx = el.x
-  if (align === 'center') tx = el.x + maxW / 2
-  if (align === 'right') tx = el.x + maxW
 
   ctx.save()
   ctx.beginPath()
   ctx.rect(el.x, el.y, maxW, maxH)
   ctx.clip()
 
-  const lines = wrapLines(ctx, el.text || 'Text', maxW)
-  const blockH = lines.length * lineHeight
+  ctx.fillStyle = toSolidCssColor(el.fill, '#1a1a1a')
+  ctx.textBaseline = 'alphabetic'
+  ctx.textAlign = 'left'
+  const lines = wrapTextLines(ctx, el.text || 'Text', maxW, el)
+  const manual = applyTextStyle(ctx, el)
+  const { ascent, descent } = fontMetrics(ctx, el)
+  const baselineOffset = (lineH - (ascent + descent)) / 2 + ascent
+  const underlineOffset = Math.max(1, fontSize * 0.1)
+  const underlineThickness = Math.max(1, fontSize / 16)
+
+  const blockH = lines.length * lineH
   const vAlign = el.verticalAlign || 'top'
   let y = el.y
   if (vAlign === 'middle') y = el.y + Math.max(0, (maxH - blockH) / 2)
@@ -120,8 +111,16 @@ function paintText(ctx: CanvasRenderingContext2D, el: WireElement): void {
 
   for (const line of lines) {
     if (y >= el.y + maxH) break
-    ctx.fillText(line, tx, y)
-    y += lineHeight
+    const width = measureLine(ctx, line, manual)
+    let x = el.x
+    if (ta === 'middle') x = el.x + (maxW - width) / 2
+    if (ta === 'right') x = el.x + maxW - width
+    const baseline = y + baselineOffset
+    paintTextLine(ctx, line, x, baseline, manual)
+    if (el.underline && width > 0) {
+      ctx.fillRect(x, baseline + underlineOffset, width, underlineThickness)
+    }
+    y += lineH
   }
   ctx.restore()
 }
@@ -356,9 +355,12 @@ function drawLayerWithShadows(
   ctx: CanvasRenderingContext2D,
   layer: HTMLCanvasElement,
   el: WireElement,
+  scale: number,
 ): void {
-  const shadows = el.shadows || []
+  // The layer is composited in device pixels, so shadow offsets and blur scale with the render.
+  const shadows = (el.shadows || []).map((s) => ({ ...s, x: s.x * scale, y: s.y * scale, blur: s.blur * scale }))
   ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
   if (typeof ctx.filter === 'string') {
     // The layer is already rotated, so offsets stay in artboard space (rotation 0).
     ctx.filter = shadowFilter(shadows) || 'none'
@@ -376,23 +378,35 @@ function drawLayerWithShadows(
     ctx.shadowColor = shadowRgba(s.color, s.opacity)
     ctx.drawImage(layer, -away, 0)
   }
-  ctx.restore()
+  ctx.shadowColor = 'transparent'
   ctx.drawImage(layer, 0, 0)
+  ctx.restore()
+}
+
+export type RenderOptions = {
+  /** Artboard-local area to render; defaults to the whole artboard. */
+  region?: Rect
+  /** Output pixels per artboard px; defaults to 1. */
+  scale?: number
 }
 
 async function renderArtboard(
   artboard: Artboard,
   elements: WireElement[],
+  { region = { x: 0, y: 0, w: artboard.width, h: artboard.height }, scale = 1 }: RenderOptions = {},
 ): Promise<HTMLCanvasElement> {
+  await ensureFontsForElements(elements)
   if (document.fonts?.ready) await document.fonts.ready
 
   const canvas = document.createElement('canvas')
-  canvas.width = artboard.width
-  canvas.height = artboard.height
+  canvas.width = Math.max(1, Math.round(region.w * scale))
+  canvas.height = Math.max(1, Math.round(region.h * scale))
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Could not get canvas context')
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
+  const transform = [scale, 0, 0, scale, -region.x * scale, -region.y * scale] as const
+  ctx.setTransform(...transform)
 
   const images: ImageCache = new Map()
   await Promise.all(
@@ -420,9 +434,11 @@ async function renderArtboard(
     }
     const layerCtx = layer.getContext('2d')
     if (!layerCtx) throw new Error('Could not get canvas context')
+    layerCtx.setTransform(1, 0, 0, 1, 0, 0)
     layerCtx.clearRect(0, 0, layer.width, layer.height)
+    layerCtx.setTransform(...transform)
     paintShape(layerCtx, el, images)
-    drawLayerWithShadows(ctx, layer, el)
+    drawLayerWithShadows(ctx, layer, el, scale)
   }
   return canvas
 }
@@ -446,12 +462,13 @@ function download(href: string, fileName: string): void {
   link.click()
 }
 
-/** Render an artboard to a PNG data URL (no download). */
+/** Render an artboard (or a region of it, at a scale) to a PNG data URL (no download). */
 export async function renderArtboardPng(
   artboard: Artboard,
   elements: WireElement[],
+  options?: RenderOptions,
 ): Promise<string> {
-  const canvas = await renderArtboard(artboard, elements)
+  const canvas = await renderArtboard(artboard, elements, options)
   return canvas.toDataURL('image/png')
 }
 

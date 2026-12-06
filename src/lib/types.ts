@@ -35,6 +35,17 @@ export type ComposedKind =
   | 'card'
   | 'slideshow'
   | 'grid'
+  | 'radio'
+  | 'textarea'
+  | 'tabs'
+  | 'navbar'
+  | 'tabbar'
+  | 'list'
+  | 'table'
+  | 'avatar'
+  | 'badge'
+  | 'progress'
+  | 'modal'
 
 export type PlaceType = AtomicType | ComposedKind
 
@@ -133,6 +144,16 @@ export interface LayoutPart {
   fontSize?: number
   textAlign?: TextAlign
   verticalAlign?: VerticalAlign
+  /** Font family name, e.g. "Inter". Absent = DEFAULT_FONT_FAMILY ("Space Grotesk"). */
+  fontFamily?: string
+  /** 100..900. Absent = 400. */
+  fontWeight?: number
+  italic?: boolean
+  underline?: boolean
+  /** Line height as a multiple of fontSize. Absent = 1.2. */
+  lineHeight?: number
+  /** Extra px after each character. Absent = 0. */
+  letterSpacing?: number
   name?: string
   /** Whether the path closes back to the first vertex. */
   pathClosed?: boolean

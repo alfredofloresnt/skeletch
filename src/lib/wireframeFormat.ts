@@ -1,5 +1,7 @@
 import { createArtboard } from './artboards'
+import { WIREFRAME_VERSION } from './constants'
 import { sanitizeComponents } from './customComponents'
+import { sanitizeTypography } from './fonts'
 import { sanitizePathVertices } from './pathGeometry'
 import { sanitizeShadows } from './shadow'
 import { sanitizeVariable } from './variables'
@@ -13,14 +15,15 @@ import type {
   WireframeDocument,
 } from './types'
 
-export const WIREFRAME_VERSION = 2
+export { WIREFRAME_VERSION }
 export const WIREFRAME_MIME = 'application/x-wireframe+json'
 
 /**
  * Portable document format (.wireframe)
  * v2: artboards[] + activeArtboardId + elements with artboardId
  * optional variables[] + components[] (project custom components)
- * optional fillVar / fontSizeVar / cornerRadiusVar / shadows on elements
+ * optional fillVar / fontSizeVar / cornerRadiusVar / shadows / locked on elements
+ * optional fontFamily / fontWeight / italic / underline / lineHeight / letterSpacing on text
  * v1: singular artboard + presetId (migrated on parse)
  */
 
@@ -67,7 +70,7 @@ export function sanitizeArtboard(ab: Artboard): Artboard {
 }
 
 export function sanitizeElement(el: WireElement, fallbackArtboardId?: string): WireElement {
-  return {
+  const clean: WireElement = {
     id: el.id,
     type: el.type,
     name: el.name,
@@ -99,7 +102,10 @@ export function sanitizeElement(el: WireElement, fallbackArtboardId?: string): W
     cornerRadiusVar: el.cornerRadiusVar ?? null,
     pathClosed: Boolean(el.pathClosed),
     pathVertices: sanitizePathVertices(el.pathVertices),
+    ...sanitizeTypography(el),
   }
+  if (el.locked === true) clean.locked = true
+  return clean
 }
 
 function sanitizeVariables(raw: unknown): DesignVariable[] {

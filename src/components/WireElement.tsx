@@ -21,8 +21,15 @@ import {
   svgPaintAttr,
   toSolidCssColor,
 } from '../lib/paint'
+import { ensureFontLoaded, fontStack } from '../lib/fonts'
 import { pathVerticesToD } from '../lib/pathGeometry'
 import { shadowFilter } from '../lib/shadow'
+import {
+  DEFAULT_FONT_SIZE,
+  DEFAULT_FONT_WEIGHT,
+  DEFAULT_LINE_HEIGHT,
+  lineHeightPx,
+} from '../lib/textMeasure'
 import type { Rect, ResizeHandle, WireElement as WireElementModel } from '../lib/types'
 
 export type { CornerHandle }
@@ -217,20 +224,39 @@ function TextWireElement({
     return () => window.clearTimeout(timer)
   }, [editSession])
 
+  // The browser swaps the face in by itself; the epoch only re-measures the editor height.
+  const [fontEpoch, setFontEpoch] = useState(0)
+  useEffect(() => {
+    let live = true
+    void ensureFontLoaded(el.fontFamily, el.fontWeight, el.italic).then(() => {
+      if (live) setFontEpoch((n) => n + 1)
+    })
+    return () => {
+      live = false
+    }
+  }, [el.fontFamily, el.fontWeight, el.italic])
+
   // Keep editor height to content so parent flex vertical-align matches committed text.
   useEffect(() => {
     if (!editing) return
     const node = areaRef.current
     if (!node) return
-    const min = (el.fontSize || 16) * 1.2
+    const min = lineHeightPx(el)
     node.style.height = '0px'
     node.style.height = `${Math.max(node.scrollHeight, min)}px`
-  }, [editing, draft, el.fontSize, el.w, el.textAlign, el.verticalAlign])
+  }, [editing, draft, el, fontEpoch])
 
+  // Keep in step with paintText in exportPng.ts (PNG export and agent screenshots).
   const textStyle: CSSProperties = {
-    fontSize: el.fontSize,
+    fontSize: el.fontSize || DEFAULT_FONT_SIZE,
+    fontFamily: fontStack(el.fontFamily),
+    fontWeight: el.fontWeight || DEFAULT_FONT_WEIGHT,
+    fontStyle: el.italic ? 'italic' : 'normal',
+    textDecoration: el.underline ? 'underline' : 'none',
+    letterSpacing: el.letterSpacing ? `${el.letterSpacing}px` : 'normal',
     color: el.fill,
-    lineHeight: 1.2,
+    lineHeight: el.lineHeight || DEFAULT_LINE_HEIGHT,
+    whiteSpace: 'pre-wrap',
     wordBreak: 'break-word',
     display: 'block',
     width: '100%',

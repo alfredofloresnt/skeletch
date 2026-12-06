@@ -1,4 +1,11 @@
-import type { AtomicType, ComposedKind, TextAlign, VerticalAlign } from './types'
+// Explicit .ts extensions: the MCP server (Node type stripping) imports this module for its guide.
+import type { AtomicType, ComposedKind, TextAlign, VerticalAlign } from './types.ts'
+
+/** .wireframe format version written by serializeWireframe. */
+export const WIREFRAME_VERSION = 2
+
+/** Version of the tab ⇄ MCP server command protocol; the tab reports it in its hello. */
+export const AGENT_PROTOCOL = 2
 
 export const GRID_SIZE = 8
 
@@ -21,15 +28,26 @@ export const ELEMENT_TYPES: { type: Exclude<AtomicType, 'image'>; label: string 
 ]
 
 export const COMPOSED_TYPES: { type: ComposedKind; label: string }[] = [
-  { type: 'image', label: 'Image' },
-  { type: 'input', label: 'Input' },
-  { type: 'search', label: 'Search' },
   { type: 'button', label: 'Button' },
+  { type: 'input', label: 'Input' },
+  { type: 'textarea', label: 'Text area' },
+  { type: 'search', label: 'Search' },
+  { type: 'dropdown', label: 'Dropdown' },
   { type: 'checkbox', label: 'Checkbox' },
+  { type: 'radio', label: 'Radio' },
   { type: 'switch', label: 'Switch' },
   { type: 'slider', label: 'Slider' },
-  { type: 'dropdown', label: 'Dropdown' },
+  { type: 'image', label: 'Image' },
+  { type: 'avatar', label: 'Avatar' },
+  { type: 'badge', label: 'Badge' },
+  { type: 'progress', label: 'Progress bar' },
+  { type: 'navbar', label: 'Navbar' },
+  { type: 'tabs', label: 'Tabs' },
+  { type: 'tabbar', label: 'Tab bar' },
   { type: 'card', label: 'Card' },
+  { type: 'list', label: 'List' },
+  { type: 'table', label: 'Table' },
+  { type: 'modal', label: 'Modal' },
   { type: 'slideshow', label: 'Slideshow' },
   { type: 'grid', label: 'Grid' },
 ]
