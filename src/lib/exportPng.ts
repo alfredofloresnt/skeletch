@@ -446,6 +446,15 @@ function download(href: string, fileName: string): void {
   link.click()
 }
 
+/** Render an artboard to a PNG data URL (no download). */
+export async function renderArtboardPng(
+  artboard: Artboard,
+  elements: WireElement[],
+): Promise<string> {
+  const canvas = await renderArtboard(artboard, elements)
+  return canvas.toDataURL('image/png')
+}
+
 export async function exportArtboardPng(
   artboard: Artboard,
   elements: WireElement[],

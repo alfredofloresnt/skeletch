@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { AgentBridgeStatus } from '../lib/agentBridge'
 import { buildAgentPrompt, copyText, type AgentPromptMode } from '../lib/agentPrompt'
 import { FRAME_PRESETS } from '../lib/constants'
 import type { Artboard } from '../lib/types'
@@ -27,6 +28,8 @@ type ToolbarProps = {
   onOpen: (file: File) => void
   onUndo: () => void
   canUndo: boolean
+  agentStatus: AgentBridgeStatus
+  onToggleAgent: () => void
 }
 
 export default function Toolbar({
@@ -50,6 +53,8 @@ export default function Toolbar({
   onOpen,
   onUndo,
   canUndo,
+  agentStatus,
+  onToggleAgent,
 }: ToolbarProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const promptBtnRef = useRef<HTMLButtonElement>(null)
@@ -248,8 +253,15 @@ export default function Toolbar({
           onPointerDown={(e) => e.stopPropagation()}
           aria-haspopup="menu"
           aria-expanded={Boolean(promptMenu)}
-          title="Copy a prompt that teaches AI agents the .wireframe schema"
+          title={
+            agentStatus === 'connected'
+              ? 'Live agent connected (MCP)'
+              : 'Copy a prompt that teaches AI agents the .wireframe schema'
+          }
         >
+          {agentStatus !== 'off' && (
+            <span className={`agent-status-dot is-${agentStatus}`} aria-hidden />
+          )}
           <Icon name={promptStatus === 'copied' ? 'check' : 'sparkle'} />
           <span className="prompt-label">
             {promptStatus === 'copied'
@@ -275,6 +287,16 @@ export default function Toolbar({
                 id: 'prompt-clone',
                 label: 'Copy prompt · Clone a screen',
                 onSelect: () => copyPrompt('clone'),
+              },
+              {
+                id: 'agent-live',
+                label:
+                  agentStatus === 'off'
+                    ? 'Connect live agent (MCP)'
+                    : agentStatus === 'connected'
+                      ? 'Disconnect live agent · connected'
+                      : 'Disconnect live agent · waiting for server',
+                onSelect: onToggleAgent,
               },
             ]}
           />

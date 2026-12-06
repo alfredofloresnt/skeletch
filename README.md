@@ -45,6 +45,21 @@ npm run preview  # preview the production build
 npm run lint     # oxlint
 ```
 
+## Live agent (MCP)
+
+`mcp/server.ts` is an [MCP](https://modelcontextprotocol.io) server that lets an AI agent read and edit the document open in your browser while you watch. Every change it makes is a normal undo step (⌘Z).
+
+```text
+agent ⇄ (MCP, stdio) ⇄ node mcp/server.ts ⇄ (WebSocket, 127.0.0.1:7331) ⇄ Skeletch tab
+```
+
+1. Run `npm run dev` and open the app. In dev it connects to the server on its own; on the deployed site, choose **Agent prompt → Connect live agent (MCP)**. A green dot on the Agent button means it's connected.
+2. Register the server with your agent. Claude Code picks up the project's `.mcp.json` automatically; other clients can run `node mcp/server.ts` (Node 24+) from the repo root.
+
+Tools: `get_status`, `get_guide`, `get_document`, `get_selection`, `screenshot`, `add_elements`, `insert_widget`, `update_elements`, `delete_elements`, `group_elements`, `ungroup`, `reorder_elements`, `add_artboard`, `update_artboard`, `delete_artboard`, `set_variable`, `delete_variable`, `select`, `replace_document`, `undo`.
+
+The bridge only listens on `127.0.0.1` and only accepts pages from `localhost` or the GitHub Pages site (add more with `SKELETCH_ALLOWED_ORIGINS`). Change the port with `SKELETCH_MCP_PORT` and open the app with `?agentPort=<port>`. If several tabs are open, the most recently connected one receives commands.
+
 ## Deploy
 
 

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "skeletch": {
+      "command": "node",
+      "args": ["mcp/server.ts"]
+    }
+  }
+}

@@ -54,7 +54,7 @@ export function serializeWireframe({
   }
 }
 
-function sanitizeArtboard(ab: Artboard): Artboard {
+export function sanitizeArtboard(ab: Artboard): Artboard {
   return {
     id: ab.id,
     name: ab.name || 'Artboard',
@@ -66,7 +66,7 @@ function sanitizeArtboard(ab: Artboard): Artboard {
   }
 }
 
-function sanitizeElement(el: WireElement, fallbackArtboardId?: string): WireElement {
+export function sanitizeElement(el: WireElement, fallbackArtboardId?: string): WireElement {
   return {
     id: el.id,
     type: el.type,

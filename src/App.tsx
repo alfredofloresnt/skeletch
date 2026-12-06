@@ -78,6 +78,8 @@ import {
   readWireframeFile,
   serializeWireframe,
 } from './lib/wireframeFormat'
+import { useAgentBridge } from './lib/agentBridge'
+import type { AgentOutcome } from './lib/agentCommands'
 import type { SideTab } from './components/SidePanel'
 import './App.css'
 
@@ -224,6 +226,27 @@ export default function App() {
     setPlaceTool(null)
     setCanUndo(historyRef.current.length > 0)
   }, [])
+
+  const agentBridge = useAgentBridge({
+    getState: () => documentRef.current!,
+    apply: ({ next, mutates }: AgentOutcome) => {
+      if (!next) return
+      if (mutates) recordHistory()
+      setArtboards(next.artboards)
+      setActiveArtboardId(next.activeArtboardId)
+      setSnapOn(next.snapOn)
+      setElements(next.elements)
+      setVariables(next.variables)
+      setComponents(next.components)
+      setSelectedIds(next.selectedIds)
+      setArtboardSelected(false)
+      setEditingGroupId(null)
+      setEditingTextId(null)
+      setEditingPathId(null)
+      setPenDraft(null)
+    },
+    undo,
+  })
 
   const updateElement = useCallback(
     (id: string, patch: Partial<WireElement>) => {
@@ -1111,6 +1134,8 @@ export default function App() {
         onOpen={handleOpen}
         onUndo={undo}
         canUndo={canUndo}
+        agentStatus={agentBridge.status}
+        onToggleAgent={() => agentBridge.setEnabled(!agentBridge.enabled)}
       />
 
       <div className="app-body">

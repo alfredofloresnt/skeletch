@@ -170,6 +170,18 @@ Reference to clone:
 <attach or paste the screenshot / URL / code here>`,
 }
 
+const LIVE_NOTES = `## Live editing (MCP)
+- You are editing the document open in the user's browser. Every mutating tool call is one undo step for the user (⌘Z).
+- Call get_document first to learn the artboard ids and existing elements, and screenshot to check your work visually.
+- add_elements fills in ids, z (stacked on top, in array order), and per-type defaults for anything you omit.
+- Pass group: { name, kind } to add_elements to make the new elements one widget, or use insert_widget for the built-in widgets (${GROUP_KINDS.replace(', "group"', '')}).
+- update_elements patches only the fields you pass. Setting fillVar / fontSizeVar / cornerRadiusVar to a variable id also applies its value; set_variable updates every bound element.`
+
+/** Schema + rules for agents editing the live document through the MCP bridge. */
+export function buildAgentGuide(): string {
+  return ['## .wireframe schema', SCHEMA, RULES, LIVE_NOTES].join('\n\n')
+}
+
 export function buildAgentPrompt(mode: AgentPromptMode): string {
   return [
     INTRO[mode],
